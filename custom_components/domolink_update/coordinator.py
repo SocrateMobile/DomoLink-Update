@@ -158,17 +158,47 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
         return self.entry.data.get(key, default)
 
     def _discover_store_managers(self) -> list[tuple[str, Any]]:
-        """Locate live HACS and/or Marketplace manager objects in hass.data."""
+        """Locate live HACS and/or Marketplace manager objects in hass.data AND config_entries.runtime_data."""
         found: list[tuple[str, Any]] = []
         seen_ids: set[int] = set()
 
-        for store_key in ("hacs", "marketplace"):
-            obj = self.hass.data.get(store_key)
-            if obj is not None and id(obj) not in seen_ids and hasattr(obj, "repositories"):
+        def _consider(label: str, obj: Any) -> None:
+            if obj is None or id(obj) in seen_ids:
+                return
+            if hasattr(obj, "repositories"):
                 seen_ids.add(id(obj))
-                found.append((store_key, obj))
+                found.append((label, obj))
+                return
+            # Some stores wrap the manager inside a dict or runtime_data dataclass
+            if isinstance(obj, dict):
+                for sub_k in ("hacs", "marketplace", "manager", "client", "coordinator"):
+                    sub = obj.get(sub_k)
+                    if sub is not None and id(sub) not in seen_ids and hasattr(sub, "repositories"):
+                        seen_ids.add(id(sub))
+                        found.append((label, sub))
+            else:
+                for attr in ("hacs", "marketplace", "manager", "coordinator"):
+                    sub = getattr(obj, attr, None)
+                    if sub is not None and id(sub) not in seen_ids and hasattr(sub, "repositories"):
+                        seen_ids.add(id(sub))
+                        found.append((label, sub))
 
-        # Defensive scan for custom forks registered under another hass.data key
+        # 1. Check hass.data directly
+        for store_key in ("hacs", "marketplace"):
+            _consider(store_key, self.hass.data.get(store_key))
+
+        # 2. Check HA 2024.10+ ConfigEntry.runtime_data for hacs / marketplace
+        try:
+            if hasattr(self.hass, "config_entries") and hasattr(
+                self.hass.config_entries, "async_entries"
+            ):
+                for store_key in ("hacs", "marketplace"):
+                    for ce in self.hass.config_entries.async_entries(store_key):
+                        _consider(store_key, getattr(ce, "runtime_data", None))
+        except Exception:
+            pass
+
+        # 3. Defensive scan for custom forks registered under another hass.data key
         for k, obj in list(self.hass.data.items()):
             if not isinstance(k, str) or id(obj) in seen_ids:
                 continue
@@ -696,7 +726,7 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                                 dispatch_fn("hacs_dispatch_repository", {"id": rid, "action": "update"})
                             except Exception:
                                 pass
-                        if eid and hasattr(self.hass, "services"):
+                        if eid and hasattr(self.hass, "services") and self.hass.states.get(eid) is not None:
                             try:
                                 await self.hass.services.async_call(
                                     "homeassistant",
@@ -730,7 +760,7 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                     now_iso = datetime.now(tz=timezone.utc).isoformat()
                     meta = self._repo_meta_cache.setdefault(f"entity:{eid}", {})
                     try:
-                        if hasattr(self.hass, "services"):
+                        if hasattr(self.hass, "services") and self.hass.states.get(eid) is not None:
                             await self.hass.services.async_call(
                                 "homeassistant",
                                 "update_entity",
@@ -813,6 +843,8 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
         stores = self._discover_store_managers()
 
         # 1. Direct HACS / Marketplace repository install (works even if HACS update.* entity is stale)
+        matched_repo_obj: Any = None
+        matched_store_obj: Any = None
         if target_low:
             for _store_name, store_obj in stores:
                 for repo in self._get_installed_store_repos(store_obj):
@@ -824,8 +856,25 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                     name = str(getattr(repo, "display_name", "") or getattr(rdata, "name", "") or "").lower()
                     if target_low not in (rid, fn, name):
                         continue
+                    matched_repo_obj = repo
+                    matched_store_obj = store_obj
                     target_ver = version or getattr(rdata, "last_version", None)
-                    for fn_name in ("async_install", "async_download_repository"):
+                    # Force-sync repo metadata first so HACS/Marketplace knows about the new release
+                    try:
+                        await self._force_update_store_repo(repo)
+                    except Exception:
+                        pass
+                    if target_ver:
+                        try:
+                            rdata.selected_tag = target_ver
+                        except Exception:
+                            pass
+                    for fn_name in (
+                        "async_install",
+                        "async_download_repository",
+                        "install",
+                        "download_repository",
+                    ):
                         meth = getattr(repo, fn_name, None)
                         if not callable(meth):
                             continue
@@ -854,13 +903,37 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
 
         # 2. Fallback to Home Assistant native update.install on the store's update.* entity
         if not installed and entity_id and entity_id.startswith("update."):
-            await self.hass.services.async_call(
-                "update",
-                "install",
-                {"entity_id": entity_id},
-                blocking=True,
-            )
-            installed = True
+            if self.hass.states.get(entity_id) is not None:
+                # Refresh the store's update.* entity first so HA sees the pending update
+                try:
+                    await self.hass.services.async_call(
+                        "homeassistant",
+                        "update_entity",
+                        {"entity_id": entity_id},
+                        blocking=True,
+                    )
+                except Exception:
+                    pass
+            st = self.hass.states.get(entity_id)
+            if st is not None and st.state == "on":
+                await self.hass.services.async_call(
+                    "update",
+                    "install",
+                    {"entity_id": entity_id},
+                    blocking=True,
+                )
+                installed = True
+            else:
+                _LOGGER.warning(
+                    "DomoLink Update: store entity %s still reports state=%s (repo_found=%s, store_found=%s)",
+                    entity_id,
+                    st.state if st else "missing",
+                    matched_repo_obj is not None,
+                    matched_store_obj is not None,
+                )
+                raise ValueError(
+                    f"Le store HACS/Marketplace n'a pas encore rafraîchi {entity_id} — relancez « Forcer l'actualisation » puis réessayez."
+                )
 
         if not installed:
             raise ValueError(

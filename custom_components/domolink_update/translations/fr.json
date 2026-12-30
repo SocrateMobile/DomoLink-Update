@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "DomoLink Update — Actualisation forcée HACS / Marketplace",
+        "description": "Configurez l'analyse forcée de vos dépôts HACS et Marketplace pour faire apparaître immédiatement les mises à jour disponibles.",
+        "data": {
+          "scan_interval_min": "Intervalle d'actualisation forcée auto (minutes, 0 = manuel uniquement)",
+          "concurrency": "Requêtes simultanées max (1 à 10)",
+          "github_direct_check": "Vérification directe API GitHub (releases/latest)",
+          "github_token": "Jeton GitHub optionnel (sinon réutilise celui de HACS en mémoire)",
+          "filter_owner": "Filtrer par auteur GitHub uniquement (optionnel, ex. SocrateMobile)",
+          "include_all_update_entities": "Inclure aussi les autres entités update.* hors HACS/Marketplace",
+          "show_sidebar": "Afficher le panneau latéral « Mises à jour HACS »"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "DomoLink Update est déjà configuré."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options DomoLink Update",
+        "data": {
+          "scan_interval_min": "Intervalle d'actualisation forcée auto (minutes, 0 = manuel uniquement)",
+          "concurrency": "Requêtes simultanées max (1 à 10)",
+          "github_direct_check": "Vérification directe API GitHub (releases/latest)",
+          "github_token": "Jeton GitHub optionnel (sinon réutilise celui de HACS en mémoire)",
+          "filter_owner": "Filtrer par auteur GitHub uniquement (optionnel, ex. SocrateMobile)",
+          "include_all_update_entities": "Inclure aussi les autres entités update.* hors HACS/Marketplace",
+          "show_sidebar": "Afficher le panneau latéral « Mises à jour HACS »"
+        }
+      }
+    }
+  }
+}

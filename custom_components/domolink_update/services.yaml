@@ -1,0 +1,30 @@
+force_refresh:
+  name: Forcer l'actualisation HACS / Marketplace
+  description: >
+    Analyse et force l'actualisation de l'ensemble des dépôts HACS / Marketplace
+    installés sur Home Assistant (ou d'un dépôt ciblé) pour faire apparaître
+    immédiatement les mises à jour disponibles.
+  fields:
+    repository:
+      name: Dépôt ciblé (optionnel)
+      description: Nom complet GitHub (ex. SocrateMobile/DomoLink-Box) ou nom du dépôt. Laisser vide pour tout actualiser.
+      example: "SocrateMobile/DomoLink-Box"
+      selector:
+        text:
+    include_github_check:
+      name: Vérification directe GitHub
+      description: Interroge directement l'API GitHub releases/latest en complément du rafraîchissement interne HACS/Marketplace.
+      selector:
+        boolean:
+
+install_update:
+  name: Installer une mise à jour
+  description: Lance l'installation d'une mise à jour via l'entité update.* Home Assistant.
+  fields:
+    entity_id:
+      name: Entité de mise à jour
+      required: true
+      example: "update.domolink_box_update"
+      selector:
+        entity:
+          domain: update

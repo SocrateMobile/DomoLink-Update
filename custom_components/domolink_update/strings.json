@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "DomoLink Update — HACS / Marketplace Force Refresh",
+        "description": "Configure forced analysis and refresh of your installed HACS and Marketplace repositories so available updates appear immediately.",
+        "data": {
+          "scan_interval_min": "Automatic forced refresh interval (minutes, 0 = manual only)",
+          "concurrency": "Max concurrent requests (1 to 10)",
+          "github_direct_check": "Direct GitHub API check (releases/latest)",
+          "github_token": "Optional GitHub token (otherwise reuses in-memory HACS token)",
+          "filter_owner": "Filter by GitHub owner only (optional, e.g. SocrateMobile)",
+          "include_all_update_entities": "Also include non-HACS/Marketplace update.* entities",
+          "show_sidebar": "Show sidebar panel"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "DomoLink Update is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "DomoLink Update Options",
+        "data": {
+          "scan_interval_min": "Automatic forced refresh interval (minutes, 0 = manual only)",
+          "concurrency": "Max concurrent requests (1 to 10)",
+          "github_direct_check": "Direct GitHub API check (releases/latest)",
+          "github_token": "Optional GitHub token (otherwise reuses in-memory HACS token)",
+          "filter_owner": "Filter by GitHub owner only (optional, e.g. SocrateMobile)",
+          "include_all_update_entities": "Also include non-HACS/Marketplace update.* entities",
+          "show_sidebar": "Show sidebar panel"
+        }
+      }
+    }
+  }
+}

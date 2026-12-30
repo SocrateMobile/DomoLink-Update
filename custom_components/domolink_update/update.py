@@ -6,6 +6,7 @@ from typing import Any
 from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -14,12 +15,22 @@ from .coordinator import DomoLinkUpdateCoordinator, TrackedRepository
 from .sensor import _device_info
 
 
+def _make_unique_id(entry_id: str, repo_key: str) -> str:
+    safe_slug = (
+        repo_key.lower()
+        .replace("/", "_")
+        .replace("-", "_")
+        .replace(".", "_")
+    )
+    return f"{entry_id}_upd_{safe_slug}"
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up native UpdateEntity items for repositories with detected updates."""
+    """Set up fallback UpdateEntity items only when HACS/Marketplace hasn't surfaced them."""
     coordinator: DomoLinkUpdateCoordinator = hass.data[DOMAIN]["coordinators"][
         entry.entry_id
     ]
@@ -30,6 +41,7 @@ async def async_setup_entry(
         snap = coordinator.data
         if snap is None:
             return
+        active_fallback_uids: set[str] = set()
         new_entities: list[DomoLinkRepoUpdateEntity] = []
         for repo in snap.repositories:
             # Only create a fallback DomoLink Update entity when HACS/Marketplace
@@ -37,10 +49,32 @@ async def async_setup_entry(
             if not repo.update_available or repo.store_update_active:
                 continue
             rkey = repo.full_name or repo.repo_id
-            if not rkey or rkey in known_keys:
+            if not rkey:
+                continue
+            active_fallback_uids.add(_make_unique_id(entry.entry_id, rkey))
+            if rkey in known_keys:
                 continue
             known_keys.add(rkey)
             new_entities.append(DomoLinkRepoUpdateEntity(coordinator, entry, rkey))
+
+        # Clean up stale/redundant fallback update.* entities from HA entity registry
+        # so no "Unavailable" ghost entities remain on the device page.
+        try:
+            ent_reg = er.async_get(hass)
+            prefix = f"{entry.entry_id}_upd_"
+            to_remove = [
+                ent.entity_id
+                for ent in list(ent_reg.entities.values())
+                if ent.platform == DOMAIN
+                and ent.domain == "update"
+                and str(ent.unique_id or "").startswith(prefix)
+                and ent.unique_id not in active_fallback_uids
+            ]
+            for eid in to_remove:
+                ent_reg.async_remove(eid)
+        except Exception:
+            pass
+
         if new_entities:
             async_add_entities(new_entities)
 
@@ -66,13 +100,7 @@ class DomoLinkRepoUpdateEntity(
     ) -> None:
         super().__init__(coordinator)
         self._repo_key = repo_key
-        safe_slug = (
-            repo_key.lower()
-            .replace("/", "_")
-            .replace("-", "_")
-            .replace(".", "_")
-        )
-        self._attr_unique_id = f"{entry.entry_id}_upd_{safe_slug}"
+        self._attr_unique_id = _make_unique_id(entry.entry_id, repo_key)
         self._attr_device_info = _device_info(entry.entry_id)
         self._installing = False
 

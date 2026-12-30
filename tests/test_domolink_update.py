@@ -164,6 +164,10 @@ def _install_ha_stubs() -> None:
     btn.ButtonEntity = type("ButtonEntity", (), {})
     sys.modules["homeassistant.components.button"] = btn
 
+    sw = types.ModuleType("homeassistant.components.switch")
+    sw.SwitchEntity = type("SwitchEntity", (), {"async_write_ha_state": lambda self: None})
+    sys.modules["homeassistant.components.switch"] = sw
+
     upd = types.ModuleType("homeassistant.components.update")
     from enum import IntFlag
 

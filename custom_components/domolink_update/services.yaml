@@ -37,3 +37,7 @@ install_update:
       example: "v4.8.2"
       selector:
         text:
+
+install_all_updates:
+  name: Lancer toutes les mises à jour
+  description: Installe séquentiellement toutes les mises à jour HACS / Marketplace actuellement disponibles.

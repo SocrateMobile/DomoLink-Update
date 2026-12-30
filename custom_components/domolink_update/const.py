@@ -3,10 +3,10 @@ from __future__ import annotations
 
 DOMAIN = "domolink_update"
 NAME = "DomoLink Update"
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 
 PANEL_URL_PATH = "domolink-update"
-PANEL_TITLE = "Mises à jour HACS"
+PANEL_TITLE = "DomoLink Update"
 PANEL_ICON = "mdi:package-up"
 PANEL_MODULE_URL = f"/{DOMAIN}_panel/domolink-update-panel.js?v={VERSION}"
 
@@ -26,5 +26,6 @@ DEFAULT_SHOW_SIDEBAR = True
 
 SERVICE_FORCE_REFRESH = "force_refresh"
 SERVICE_INSTALL_UPDATE = "install_update"
+SERVICE_INSTALL_ALL = "install_all_updates"
 
-PLATFORMS = ("sensor", "binary_sensor", "button", "update")
+PLATFORMS = ("sensor", "binary_sensor", "button", "switch", "update")

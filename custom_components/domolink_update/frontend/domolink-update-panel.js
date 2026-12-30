@@ -47,6 +47,7 @@ class DomoLinkUpdatePanel extends HTMLElement {
     this._loading = false;
     this._forcing = false;
     this._forcingRepo = null;
+    this._installingAll = false;
     this._filter = "all"; // all | updates | integration | plugin | uptodate
     this._search = "";
     this._toast = "";
@@ -126,6 +127,29 @@ class DomoLinkUpdatePanel extends HTMLElement {
     } finally {
       this._forcing = false;
       this._forcingRepo = null;
+      this.render();
+    }
+  }
+
+  async installAllUpdates() {
+    if (!this._hass || this._installingAll) return;
+    this._installingAll = true;
+    this.showToast("🔥 Lancement de toutes les mises à jour disponibles…");
+    this.render();
+    try {
+      const res = await this._hass.callWS({ type: "domolink_update/install_all_updates" });
+      if (res && res.dashboard) this._data = res.dashboard;
+      const okCount = (res?.installed || []).length;
+      const errCount = (res?.failed || []).length;
+      this.showToast(
+        errCount > 0
+          ? `✅ ${okCount} mise(s) à jour lancée(s), ${errCount} erreur(s).`
+          : `✅ ${okCount} mise(s) à jour lancée(s) avec succès !`
+      );
+    } catch (err) {
+      this.showToast(`❌ Erreur mise à jour globale : ${err?.message || err}`);
+    } finally {
+      this._installingAll = false;
       this.render();
     }
   }
@@ -302,11 +326,16 @@ class DomoLinkUpdatePanel extends HTMLElement {
             <div class="sub">Actualisation forcée &amp; détection immédiate des mises à jour HACS / Marketplace</div>
           </div>
           <div class="actions">
+            ${updates > 0 ? `
+              <button class="btn btn-fire" id="btn-install-all" ${this._installingAll || this._forcing ? "disabled" : ""}>
+                ${this._installingAll ? "⏳ Installation en cours…" : `🔥 Lancer les mises à jour (${updates})`}
+              </button>
+            ` : ""}
             <button class="btn btn-primary" id="btn-force-all" ${this._forcing ? "disabled" : ""}>
               ${this._forcing ? "⏳ Actualisation forcée en cours…" : "⚡ Forcer l'actualisation de tous les dépôts"}
             </button>
             <button class="btn" id="btn-reload" ${this._loading ? "disabled" : ""}>🔄 Rafraîchir la vue</button>
-            <button class="btn" id="btn-theme" title="Changer le thème">${this._themeLabel()}</button>
+            <button class="btn" id="btn-theme" title="Changer le thème (Auto / Clair / Sombre)">${this._themeLabel()}</button>
           </div>
         </div>
 
@@ -395,6 +424,7 @@ class DomoLinkUpdatePanel extends HTMLElement {
 
   _bindEvents() {
     const root = this.shadowRoot;
+    root.getElementById("btn-install-all")?.addEventListener("click", () => this.installAllUpdates());
     root.getElementById("btn-force-all")?.addEventListener("click", () => this.forceRefreshAll(null));
     root.getElementById("btn-reload")?.addEventListener("click", () => this.fetchDashboard());
     root.getElementById("btn-theme")?.addEventListener("click", () => {

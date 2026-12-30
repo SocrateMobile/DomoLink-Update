@@ -22,6 +22,7 @@ from .const import (
     PANEL_URL_PATH,
     PLATFORMS,
     SERVICE_FORCE_REFRESH,
+    SERVICE_INSTALL_ALL,
     SERVICE_INSTALL_UPDATE,
 )
 from .coordinator import DomoLinkUpdateCoordinator
@@ -81,6 +82,16 @@ async def _async_register_panel(hass: HomeAssistant, show_sidebar: bool) -> None
         except Exception:
             pass
         domain_data["panel_registered"] = False
+
+
+async def async_set_sidebar_visible(
+    hass: HomeAssistant, entry: ConfigEntry, visible: bool
+) -> None:
+    """Dynamically show or hide the DomoLink Update sidebar panel and persist option."""
+    await _async_register_panel(hass, visible)
+    new_options = {**entry.options, CONF_SHOW_SIDEBAR: bool(visible)}
+    if entry.options.get(CONF_SHOW_SIDEBAR) != bool(visible):
+        hass.config_entries.async_update_entry(entry, options=new_options)
 
 
 def _register_ws_commands(hass: HomeAssistant) -> None:
@@ -152,9 +163,34 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
         except Exception as err:
             connection.send_error(msg["id"], "install_failed", str(err))
 
+    @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/install_all_updates"})
+    @websocket_api.async_response
+    async def ws_install_all_updates(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_primary_coordinator(hass)
+        if coord is None:
+            connection.send_error(msg["id"], "not_ready", "DomoLink Update coordinator not loaded")
+            return
+        try:
+            res = await coord.async_install_all_updates()
+            connection.send_result(
+                msg["id"],
+                {
+                    "ok": True,
+                    **res,
+                    "dashboard": coord.data.to_dict() if coord.data else {},
+                },
+            )
+        except Exception as err:
+            connection.send_error(msg["id"], "install_all_failed", str(err))
+
     websocket_api.async_register_command(hass, ws_dashboard)
     websocket_api.async_register_command(hass, ws_force_refresh)
     websocket_api.async_register_command(hass, ws_install_update)
+    websocket_api.async_register_command(hass, ws_install_all_updates)
     domain_data["ws_registered"] = True
 
 
@@ -203,6 +239,20 @@ def _register_services(hass: HomeAssistant) -> None:
                     vol.Optional("version"): str,
                 }
             ),
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_INSTALL_ALL):
+
+        async def _handle_install_all(_call: ServiceCall) -> None:
+            coord = _get_primary_coordinator(hass)
+            if coord is not None:
+                await coord.async_install_all_updates()
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_INSTALL_ALL,
+            _handle_install_all,
+            schema=vol.Schema({}),
         )
 
 

@@ -40,6 +40,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             DomoLinkUpdatesAvailableSensor(coordinator, entry),
+            DomoLinkUpdatesListSensor(coordinator, entry),
             DomoLinkTrackedReposSensor(coordinator, entry),
             DomoLinkLastScanSensor(coordinator, entry),
         ]
@@ -94,6 +95,38 @@ class DomoLinkUpdatesAvailableSensor(
             "github_rate_remaining": snap.github_rate_remaining,
             "github_rate_limit": snap.github_rate_limit,
         }
+
+
+class DomoLinkUpdatesListSensor(
+    CoordinatorEntity[DomoLinkUpdateCoordinator], SensorEntity
+):
+    """Human-readable summary of available updates right on the device card."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Détail des mises à jour"
+    _attr_icon = "mdi:format-list-bulleted"
+
+    def __init__(
+        self, coordinator: DomoLinkUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_updates_list"
+        self._attr_device_info = _device_info(entry.entry_id)
+
+    @property
+    def native_value(self) -> str:
+        snap = self.coordinator.data
+        if snap is None:
+            return "Aucune"
+        pending = [
+            f"{r.name} ({r.available_version})" if r.available_version else r.name
+            for r in snap.repositories
+            if r.update_available
+        ]
+        if not pending:
+            return "Aucune"
+        joined = ", ".join(pending)
+        return joined[:252] + "…" if len(joined) > 255 else joined
 
 
 class DomoLinkTrackedReposSensor(

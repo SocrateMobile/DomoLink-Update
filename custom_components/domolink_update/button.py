@@ -20,7 +20,12 @@ async def async_setup_entry(
     coordinator: DomoLinkUpdateCoordinator = hass.data[DOMAIN]["coordinators"][
         entry.entry_id
     ]
-    async_add_entities([DomoLinkForceRefreshButton(coordinator, entry)])
+    async_add_entities(
+        [
+            DomoLinkForceRefreshButton(coordinator, entry),
+            DomoLinkInstallAllUpdatesButton(coordinator, entry),
+        ]
+    )
 
 
 class DomoLinkForceRefreshButton(
@@ -41,3 +46,23 @@ class DomoLinkForceRefreshButton(
 
     async def async_press(self) -> None:
         await self.coordinator.async_force_refresh_all()
+
+
+class DomoLinkInstallAllUpdatesButton(
+    CoordinatorEntity[DomoLinkUpdateCoordinator], ButtonEntity
+):
+    """Install all currently available HACS / Marketplace updates in one click."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Lancer toutes les mises à jour"
+    _attr_icon = "mdi:download-multiple"
+
+    def __init__(
+        self, coordinator: DomoLinkUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_install_all_updates"
+        self._attr_device_info = _device_info(entry.entry_id)
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_install_all_updates()

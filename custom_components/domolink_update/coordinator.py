@@ -870,3 +870,26 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
         # Refresh state snapshot right after launching install
         update_map = self._map_update_entities()
         self.async_set_updated_data(self._build_snapshot(stores, update_map))
+
+    async def async_install_all_updates(self) -> dict[str, Any]:
+        """Install all currently detected HACS / Marketplace updates sequentially."""
+        snap = self.data
+        if snap is None:
+            stores = self._discover_store_managers()
+            snap = self._build_snapshot(stores, self._map_update_entities())
+        pending = [r for r in snap.repositories if r.update_available]
+        installed: list[str] = []
+        failed: list[dict[str, str]] = []
+        for repo in pending:
+            rkey = repo.full_name or repo.repo_id
+            try:
+                await self.async_install_repository(
+                    repository=rkey,
+                    entity_id=repo.update_entity_id,
+                    version=repo.available_version or None,
+                )
+                installed.append(repo.name)
+            except Exception as err:
+                _LOGGER.warning("DomoLink Update: failed to install %s: %s", rkey, err)
+                failed.append({"name": repo.name, "error": str(err)})
+        return {"installed": installed, "failed": failed}

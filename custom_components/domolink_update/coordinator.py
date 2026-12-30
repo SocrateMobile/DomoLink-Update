@@ -64,10 +64,13 @@ class TrackedRepository:
     name: str
     category: str = "integration"
     store: str = "hacs"  # "hacs" | "marketplace" | "ha_update"
+    is_custom: bool = False
+    installed: bool = True
     installed_version: str = ""
     available_version: str = ""
     github_latest_version: str = ""
     update_available: bool = False
+    store_update_active: bool = False
     update_entity_id: str | None = None
     in_progress: bool = False
     release_url: str = ""
@@ -179,29 +182,46 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
 
     @staticmethod
     def _get_installed_store_repos(store_obj: Any) -> list[Any]:
-        """Extract all installed/downloaded repository objects from a HACS/Marketplace manager."""
+        """Extract all installed repositories (official & custom) + custom repositories added by user."""
         repos_mgr = getattr(store_obj, "repositories", None)
         if repos_mgr is None:
             return []
-        raw_list: list[Any] = []
+        collected: list[Any] = []
+        seen_ids: set[int] = set()
+
+        def _add(repo: Any) -> None:
+            if id(repo) not in seen_ids:
+                seen_ids.add(id(repo))
+                collected.append(repo)
+
+        # 1. All downloaded/installed repos (official + custom)
         if hasattr(repos_mgr, "list_downloaded"):
             try:
                 val = repos_mgr.list_downloaded
-                raw_list = list(val() if callable(val) else val)
+                for r in (val() if callable(val) else val):
+                    _add(r)
             except Exception:
-                raw_list = []
-        if not raw_list and hasattr(repos_mgr, "list_all"):
+                pass
+
+        # 2. Scan list_all to ensure every installed repo AND every user-added custom repository is included
+        if hasattr(repos_mgr, "list_all"):
             try:
                 val = repos_mgr.list_all
-                all_repos = list(val() if callable(val) else val)
-                raw_list = [
-                    r
-                    for r in all_repos
-                    if getattr(getattr(r, "data", None), "installed", False)
-                ]
+                for r in (val() if callable(val) else val):
+                    rdata = getattr(r, "data", None)
+                    if rdata is None:
+                        continue
+                    is_inst = bool(getattr(rdata, "installed", False))
+                    is_custom = bool(
+                        getattr(rdata, "custom", False)
+                        or getattr(r, "custom", False)
+                    )
+                    if is_inst or is_custom:
+                        _add(r)
             except Exception:
-                raw_list = []
-        return raw_list
+                pass
+
+        return collected
 
     def _map_update_entities(self) -> dict[str, tuple[str, str, Any]]:
         """Map normalized repo identifiers & platform names to HA update.* entities.
@@ -394,6 +414,10 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                     or repo_id
                 )
                 category = str(getattr(rdata, "category", "integration") or "integration")
+                is_inst = bool(getattr(rdata, "installed", True))
+                is_custom = bool(
+                    getattr(rdata, "custom", False) or getattr(repo, "custom", False)
+                )
                 inst_ver = str(
                     getattr(repo, "display_installed_version", None)
                     or getattr(rdata, "installed_version", None)
@@ -410,6 +434,7 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
 
                 eid = self._match_update_entity(repo_id, full_name, disp_name, update_map)
                 in_progress = False
+                store_update_active = False
                 release_url = f"https://github.com/{full_name}/releases" if full_name else ""
                 if eid:
                     matched_eids.add(eid)
@@ -422,6 +447,7 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                             avail_ver = str(attrs["latest_version"])
                         if st.state == "on":
                             pending = True
+                            store_update_active = True
                         in_progress = bool(attrs.get("in_progress"))
                         if attrs.get("release_url"):
                             release_url = str(attrs["release_url"])
@@ -435,7 +461,7 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                     if not effective_avail or _normalize_version(effective_avail) == _normalize_version(inst_ver):
                         effective_avail = gh_latest
 
-                has_update = pending or _versions_differ(inst_ver, effective_avail)
+                has_update = is_inst and (pending or _versions_differ(inst_ver, effective_avail))
                 tracked.append(
                     TrackedRepository(
                         repo_id=repo_id or full_name,
@@ -443,10 +469,13 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                         name=disp_name,
                         category=category,
                         store=store_name,
+                        is_custom=is_custom,
+                        installed=is_inst,
                         installed_version=inst_ver,
                         available_version=effective_avail,
                         github_latest_version=gh_latest,
                         update_available=has_update,
+                        store_update_active=store_update_active,
                         update_entity_id=eid,
                         in_progress=in_progress,
                         release_url=release_url,
@@ -488,10 +517,13 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                     name=title,
                     category="integration",
                     store=platform or "ha_update",
+                    is_custom=False,
+                    installed=True,
                     installed_version=inst_ver,
                     available_version=effective_avail,
                     github_latest_version=gh_latest,
                     update_available=has_update,
+                    store_update_active=(st.state == "on"),
                     update_entity_id=eid,
                     in_progress=bool(attrs.get("in_progress")),
                     release_url=rel_url,

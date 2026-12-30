@@ -153,6 +153,8 @@ class DomoLinkUpdatePanel extends HTMLElement {
     return repos.filter((r) => {
       if (this._filter === "updates" && !r.update_available) return false;
       if (this._filter === "uptodate" && r.update_available) return false;
+      if (this._filter === "custom" && !r.is_custom) return false;
+      if (this._filter === "official" && r.is_custom) return false;
       if (this._filter === "integration" && r.category !== "integration") return false;
       if (this._filter === "plugin" && r.category !== "plugin") return false;
       if (q) {
@@ -335,6 +337,8 @@ class DomoLinkUpdatePanel extends HTMLElement {
           <div class="tabs">
             <button class="tab ${this._filter === "all" ? "active" : ""}" data-filter="all">Tous (${total})</button>
             <button class="tab ${this._filter === "updates" ? "active" : ""}" data-filter="updates">🔥 Mises à jour (${updates})</button>
+            <button class="tab ${this._filter === "official" ? "active" : ""}" data-filter="official">Officiels</button>
+            <button class="tab ${this._filter === "custom" ? "active" : ""}" data-filter="custom">Dépôts perso</button>
             <button class="tab ${this._filter === "integration" ? "active" : ""}" data-filter="integration">Intégrations</button>
             <button class="tab ${this._filter === "plugin" ? "active" : ""}" data-filter="plugin">Frontend / Cartes</button>
             <button class="tab ${this._filter === "uptodate" ? "active" : ""}" data-filter="uptodate">À jour (${Math.max(0, total - updates)})</button>
@@ -352,7 +356,8 @@ class DomoLinkUpdatePanel extends HTMLElement {
                     <span>${esc(r.name)}</span>
                     <span class="pill">${esc(CAT_LABELS[r.category] || r.category)}</span>
                     <span class="pill" style="opacity:0.8">${esc(r.store.toUpperCase())}</span>
-                    ${r.update_available ? `<span class="badge-maj">🔥 MAJ</span>` : `<span class="pill pill-ok">✓ À jour</span>`}
+                    <span class="pill" style="background:${r.is_custom ? "rgba(168,85,247,0.18);color:#c084fc" : "rgba(148,163,184,0.16);color:#94a3b8"}">${r.is_custom ? "Dépôt perso" : "Officiel"}</span>
+                    ${!r.installed ? `<span class="pill" style="background:rgba(251,191,36,0.16);color:#fbbf24">Non installé</span>` : r.update_available ? `<span class="badge-maj">🔥 MAJ</span>` : `<span class="pill pill-ok">✓ À jour</span>`}
                     ${r.refresh_status === "error" ? `<span class="pill pill-err" title="${esc(r.refresh_error || "")}">⚠️ Erreur</span>` : ""}
                   </div>
                   <div class="repo-meta">

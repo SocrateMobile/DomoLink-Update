@@ -32,7 +32,9 @@ async def async_setup_entry(
             return
         new_entities: list[DomoLinkRepoUpdateEntity] = []
         for repo in snap.repositories:
-            if not repo.update_available:
+            # Only create a fallback DomoLink Update entity when HACS/Marketplace
+            # has NOT already surfaced its own native update.* entity as pending.
+            if not repo.update_available or repo.store_update_active:
                 continue
             rkey = repo.full_name or repo.repo_id
             if not rkey or rkey in known_keys:
@@ -117,7 +119,9 @@ class DomoLinkRepoUpdateEntity(
 
     @property
     def available(self) -> bool:
-        return self._repo() is not None
+        r = self._repo()
+        # Avoid duplicate entry in Settings -> Updates once HACS/Marketplace surfaces it natively
+        return r is not None and not r.store_update_active
 
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any

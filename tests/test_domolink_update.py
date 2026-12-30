@@ -192,19 +192,38 @@ from custom_components.domolink_update.coordinator import (
 
 
 class _FakeRepoData:
-    def __init__(self, rid: str, full_name: str, inst: str, avail: str, cat: str = "integration") -> None:
+    def __init__(
+        self,
+        rid: str,
+        full_name: str,
+        inst: str,
+        avail: str,
+        cat: str = "integration",
+        custom: bool = False,
+        installed: bool = True,
+    ) -> None:
         self.id = rid
         self.full_name = full_name
         self.name = full_name.split("/")[-1]
         self.category = cat
-        self.installed = True
+        self.custom = custom
+        self.installed = installed
         self.installed_version = inst
         self.last_version = avail
 
 
 class _FakeRepo:
-    def __init__(self, rid: str, full_name: str, inst: str, avail: str, next_avail: str | None = None) -> None:
-        self.data = _FakeRepoData(rid, full_name, inst, avail)
+    def __init__(
+        self,
+        rid: str,
+        full_name: str,
+        inst: str,
+        avail: str,
+        next_avail: str | None = None,
+        custom: bool = False,
+        installed: bool = True,
+    ) -> None:
+        self.data = _FakeRepoData(rid, full_name, inst, avail, custom=custom, installed=installed)
         self.display_name = full_name.split("/")[-1]
         self.display_installed_version = inst
         self.display_available_version = avail
@@ -236,16 +255,19 @@ def test_version_helpers() -> None:
 
 def test_force_refresh_discovers_hacs_and_marketplace_and_updates_repos() -> None:
     hass = HomeAssistant()
-    r1 = _FakeRepo("101", "SocrateMobile/DomoLink-Box", "4.8.1", "4.8.1", next_avail="4.8.2")
-    r2 = _FakeRepo("102", "SocrateMobile/DomoLink-Eau", "1.0.17", "1.0.17")
+    r1 = _FakeRepo("101", "SocrateMobile/DomoLink-Box", "4.8.1", "4.8.1", next_avail="4.8.2", custom=False)
+    r2 = _FakeRepo("102", "SocrateMobile/DomoLink-Eau", "1.0.17", "1.0.17", custom=True)
+    r3_custom_only = _FakeRepo("103", "SocrateMobile/DomoLink-Custom", "", "1.0.0", custom=True, installed=False)
 
     hacs_mgr = MagicMock()
     hacs_mgr.repositories.list_downloaded = [r1]
+    hacs_mgr.repositories.list_all = [r1, r3_custom_only]
     hacs_mgr.configuration.token = None
     hacs_mgr.data.async_write = AsyncMock()
 
     mkt_mgr = MagicMock()
     mkt_mgr.repositories.list_downloaded = [r2]
+    mkt_mgr.repositories.list_all = [r2]
     mkt_mgr.configuration.token = None
     mkt_mgr.data.async_write = AsyncMock()
 
@@ -260,18 +282,21 @@ def test_force_refresh_discovers_hacs_and_marketplace_and_updates_repos() -> Non
 
     async def _run() -> None:
         await coord.async_config_entry_first_refresh()
-        assert coord.data.total_repositories == 2
+        assert coord.data.total_repositories == 3
         assert coord.data.updates_available_count == 0
         assert set(coord.data.stores_detected) == {"hacs", "marketplace"}
+        custom_repos = [r for r in coord.data.repositories if r.is_custom]
+        assert len(custom_repos) == 2
 
-        # Run forced refresh -> r1 discovers 4.8.2!
+        # Run forced refresh -> r1 discovers 4.8.2, and custom-added r3 is refreshed too!
         snap = await coord.async_force_refresh_all()
         assert snap.last_scan_forced is True
-        assert snap.last_scan_refreshed == 2
+        assert snap.last_scan_refreshed == 3
         assert snap.last_scan_errors == 0
         assert snap.updates_available_count == 1
         assert r1.force_calls == [{"ignore_issues": True, "force": True}]
         assert r2.force_calls == [{"ignore_issues": True, "force": True}]
+        assert r3_custom_only.force_calls == [{"ignore_issues": True, "force": True}]
         assert snap.repositories[0].full_name == "SocrateMobile/DomoLink-Box"
         assert snap.repositories[0].update_available is True
         assert snap.repositories[0].available_version == "4.8.2"

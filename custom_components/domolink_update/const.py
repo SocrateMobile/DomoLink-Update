@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "domolink_update"
 NAME = "DomoLink Update"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 PANEL_URL_PATH = "domolink-update"
 PANEL_TITLE = "Mises à jour HACS"
@@ -27,4 +27,4 @@ DEFAULT_SHOW_SIDEBAR = True
 SERVICE_FORCE_REFRESH = "force_refresh"
 SERVICE_INSTALL_UPDATE = "install_update"
 
-PLATFORMS = ("sensor", "binary_sensor", "button")
+PLATFORMS = ("sensor", "binary_sensor", "button", "update")

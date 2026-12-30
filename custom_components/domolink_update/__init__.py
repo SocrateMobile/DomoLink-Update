@@ -127,7 +127,9 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
     @websocket_api.websocket_command(
         {
             vol.Required("type"): f"{DOMAIN}/install_update",
-            vol.Required("entity_id"): str,
+            vol.Optional("entity_id"): str,
+            vol.Optional("repository"): str,
+            vol.Optional("version"): str,
         }
     )
     @websocket_api.async_response
@@ -141,7 +143,11 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
             connection.send_error(msg["id"], "not_ready", "DomoLink Update coordinator not loaded")
             return
         try:
-            await coord.async_install_update(msg["entity_id"])
+            await coord.async_install_repository(
+                repository=msg.get("repository"),
+                entity_id=msg.get("entity_id"),
+                version=msg.get("version"),
+            )
             connection.send_result(msg["id"], {"ok": True, "dashboard": coord.data.to_dict() if coord.data else {}})
         except Exception as err:
             connection.send_error(msg["id"], "install_failed", str(err))
@@ -180,13 +186,23 @@ def _register_services(hass: HomeAssistant) -> None:
         async def _handle_install_update(call: ServiceCall) -> None:
             coord = _get_primary_coordinator(hass)
             if coord is not None:
-                await coord.async_install_update(call.data["entity_id"])
+                await coord.async_install_repository(
+                    repository=call.data.get("repository"),
+                    entity_id=call.data.get("entity_id"),
+                    version=call.data.get("version"),
+                )
 
         hass.services.async_register(
             DOMAIN,
             SERVICE_INSTALL_UPDATE,
             _handle_install_update,
-            schema=vol.Schema({vol.Required("entity_id"): str}),
+            schema=vol.Schema(
+                {
+                    vol.Optional("entity_id"): str,
+                    vol.Optional("repository"): str,
+                    vol.Optional("version"): str,
+                }
+            ),
         )
 
 

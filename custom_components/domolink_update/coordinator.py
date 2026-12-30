@@ -212,7 +212,7 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
         try:
             ent_reg = er.async_get(self.hass)
             for ent in ent_reg.entities.values():
-                if ent.domain != "update" or ent.disabled:
+                if ent.domain != "update" or ent.disabled or ent.platform == DOMAIN:
                     continue
                 st = self.hass.states.get(ent.entity_id)
                 result[ent.entity_id] = (
@@ -223,7 +223,8 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
         except Exception:
             # Fallback if entity_registry is unavailable in minimal mocks
             for st in self.hass.states.async_all("update"):
-                result[st.entity_id] = ("", "", st)
+                if not st.entity_id.startswith(f"update.{DOMAIN}_"):
+                    result[st.entity_id] = ("", "", st)
         return result
 
     @staticmethod
@@ -640,8 +641,29 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                             )
                             if gh_tag:
                                 meta["github_latest_version"] = gh_tag
+                                # Keep store metadata in sync when GitHub has a newer release
+                                rdata = getattr(repo, "data", None)
+                                if rdata is not None and _versions_differ(
+                                    getattr(rdata, "installed_version", None), gh_tag
+                                ):
+                                    try:
+                                        if not getattr(rdata, "last_version", None) or _normalize_version(
+                                            getattr(rdata, "last_version", None)
+                                        ) != _normalize_version(gh_tag):
+                                            rdata.last_version = gh_tag
+                                    except Exception:
+                                        pass
                             if gh_url:
                                 meta["release_url"] = gh_url
+                        # Wake up HACS / Marketplace internal dispatcher so its update.* entities refresh
+                        dispatch_fn = getattr(_store_obj, "async_dispatch", None)
+                        if callable(dispatch_fn):
+                            try:
+                                rdata = getattr(repo, "data", None)
+                                rid = getattr(rdata, "id", None) if rdata is not None else None
+                                dispatch_fn("hacs_dispatch_repository", {"id": rid, "action": "update"})
+                            except Exception:
+                                pass
                         if eid and hasattr(self.hass, "services"):
                             try:
                                 await self.hass.services.async_call(
@@ -744,15 +766,75 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
 
     async def async_install_update(self, entity_id: str) -> None:
         """Install an available update via Home Assistant's native update.install service."""
-        if not entity_id or not entity_id.startswith("update."):
-            raise ValueError(f"Invalid update entity_id: {entity_id}")
-        await self.hass.services.async_call(
-            "update",
-            "install",
-            {"entity_id": entity_id},
-            blocking=True,
-        )
-        # Refresh state snapshot right after launching install
+        await self.async_install_repository(entity_id=entity_id)
+
+    async def async_install_repository(
+        self,
+        *,
+        repository: str | None = None,
+        entity_id: str | None = None,
+        version: str | None = None,
+    ) -> None:
+        """Install an available update directly via HACS/Marketplace or native update.install."""
+        installed = False
+        target_low = str(repository or "").strip().lower()
         stores = self._discover_store_managers()
+
+        # 1. Direct HACS / Marketplace repository install (works even if HACS update.* entity is stale)
+        if target_low:
+            for _store_name, store_obj in stores:
+                for repo in self._get_installed_store_repos(store_obj):
+                    rdata = getattr(repo, "data", None)
+                    if rdata is None:
+                        continue
+                    rid = str(getattr(rdata, "id", "") or "").lower()
+                    fn = str(getattr(rdata, "full_name", "") or "").lower()
+                    name = str(getattr(repo, "display_name", "") or getattr(rdata, "name", "") or "").lower()
+                    if target_low not in (rid, fn, name):
+                        continue
+                    target_ver = version or getattr(rdata, "last_version", None)
+                    for fn_name in ("async_install", "async_download_repository"):
+                        meth = getattr(repo, fn_name, None)
+                        if not callable(meth):
+                            continue
+                        try:
+                            sig = inspect.signature(meth)
+                            kw: dict[str, Any] = {}
+                            if target_ver and "version" in sig.parameters:
+                                kw["version"] = target_ver
+                            elif target_ver and "ref" in sig.parameters:
+                                kw["ref"] = target_ver
+                            res = meth(**kw)
+                            if inspect.isawaitable(res):
+                                await res
+                            installed = True
+                            break
+                        except TypeError:
+                            res = meth()
+                            if inspect.isawaitable(res):
+                                await res
+                            installed = True
+                            break
+                    if installed:
+                        break
+                if installed:
+                    break
+
+        # 2. Fallback to Home Assistant native update.install on the store's update.* entity
+        if not installed and entity_id and entity_id.startswith("update."):
+            await self.hass.services.async_call(
+                "update",
+                "install",
+                {"entity_id": entity_id},
+                blocking=True,
+            )
+            installed = True
+
+        if not installed:
+            raise ValueError(
+                f"Impossible d'installer la mise à jour (dépôt={repository}, entité={entity_id})"
+            )
+
+        # Refresh state snapshot right after launching install
         update_map = self._map_update_entities()
         self.async_set_updated_data(self._build_snapshot(stores, update_map))

@@ -1,0 +1,137 @@
+"""Update platform for DomoLink Update — surfaces detected HACS / Marketplace updates natively in HA."""
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import DOMAIN
+from .coordinator import DomoLinkUpdateCoordinator, TrackedRepository
+from .sensor import _device_info
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up native UpdateEntity items for repositories with detected updates."""
+    coordinator: DomoLinkUpdateCoordinator = hass.data[DOMAIN]["coordinators"][
+        entry.entry_id
+    ]
+    known_keys: set[str] = set()
+
+    @callback
+    def _sync_entities() -> None:
+        snap = coordinator.data
+        if snap is None:
+            return
+        new_entities: list[DomoLinkRepoUpdateEntity] = []
+        for repo in snap.repositories:
+            if not repo.update_available:
+                continue
+            rkey = repo.full_name or repo.repo_id
+            if not rkey or rkey in known_keys:
+                continue
+            known_keys.add(rkey)
+            new_entities.append(DomoLinkRepoUpdateEntity(coordinator, entry, rkey))
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _sync_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_sync_entities))
+
+
+class DomoLinkRepoUpdateEntity(
+    CoordinatorEntity[DomoLinkUpdateCoordinator], UpdateEntity
+):
+    """Native Home Assistant UpdateEntity for a HACS / Marketplace repository."""
+
+    _attr_has_entity_name = True
+    _attr_supported_features = (
+        UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
+    )
+
+    def __init__(
+        self,
+        coordinator: DomoLinkUpdateCoordinator,
+        entry: ConfigEntry,
+        repo_key: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self._repo_key = repo_key
+        safe_slug = (
+            repo_key.lower()
+            .replace("/", "_")
+            .replace("-", "_")
+            .replace(".", "_")
+        )
+        self._attr_unique_id = f"{entry.entry_id}_upd_{safe_slug}"
+        self._attr_device_info = _device_info(entry.entry_id)
+        self._installing = False
+
+    def _repo(self) -> TrackedRepository | None:
+        snap = self.coordinator.data
+        if snap is None:
+            return None
+        for r in snap.repositories:
+            if (r.full_name or r.repo_id) == self._repo_key:
+                return r
+        return None
+
+    @property
+    def name(self) -> str:
+        r = self._repo()
+        return r.name if r else self._repo_key
+
+    @property
+    def title(self) -> str | None:
+        r = self._repo()
+        return f"{r.name} ({r.store.upper()})" if r else self._repo_key
+
+    @property
+    def installed_version(self) -> str | None:
+        r = self._repo()
+        return (r.installed_version or None) if r else None
+
+    @property
+    def latest_version(self) -> str | None:
+        r = self._repo()
+        if not r:
+            return None
+        return r.available_version or r.installed_version or None
+
+    @property
+    def release_url(self) -> str | None:
+        r = self._repo()
+        return (r.release_url or None) if r else None
+
+    @property
+    def in_progress(self) -> bool:
+        r = self._repo()
+        return self._installing or bool(r and r.in_progress)
+
+    @property
+    def available(self) -> bool:
+        return self._repo() is not None
+
+    async def async_install(
+        self, version: str | None, backup: bool, **kwargs: Any
+    ) -> None:
+        """Install the update via HACS / Marketplace store or native update.* entity."""
+        r = self._repo()
+        self._installing = True
+        self.async_write_ha_state()
+        try:
+            await self.coordinator.async_install_repository(
+                repository=self._repo_key,
+                entity_id=r.update_entity_id if r else None,
+                version=version or (r.available_version if r else None),
+            )
+        finally:
+            self._installing = False
+            self.async_write_ha_state()

@@ -19,12 +19,21 @@ force_refresh:
 
 install_update:
   name: Installer une mise à jour
-  description: Lance l'installation d'une mise à jour via l'entité update.* Home Assistant.
+  description: Lance l'installation d'une mise à jour directement via HACS / Marketplace ou via l'entité update.* Home Assistant.
   fields:
+    repository:
+      name: Dépôt GitHub (optionnel)
+      example: "SocrateMobile/DomoLink-Box"
+      selector:
+        text:
     entity_id:
-      name: Entité de mise à jour
-      required: true
+      name: Entité de mise à jour (optionnel)
       example: "update.domolink_box_update"
       selector:
         entity:
           domain: update
+    version:
+      name: Version cible (optionnel)
+      example: "v4.8.2"
+      selector:
+        text:

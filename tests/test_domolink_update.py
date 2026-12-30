@@ -106,6 +106,13 @@ def _install_ha_stubs() -> None:
 
         def async_set_updated_data(self, data: Any) -> None:
             self.data = data
+            for cb in list(getattr(self, "_listeners", [])):
+                cb()
+
+        def async_add_listener(self, cb: Any) -> Any:
+            self._listeners = getattr(self, "_listeners", [])
+            self._listeners.append(cb)
+            return lambda: self._listeners.remove(cb) if cb in self._listeners else None
 
         async def async_config_entry_first_refresh(self) -> None:
             self.data = await self._async_update_data()
@@ -157,6 +164,21 @@ def _install_ha_stubs() -> None:
     btn.ButtonEntity = type("ButtonEntity", (), {})
     sys.modules["homeassistant.components.button"] = btn
 
+    upd = types.ModuleType("homeassistant.components.update")
+    from enum import IntFlag
+
+    class UpdateEntityFeature(IntFlag):
+        INSTALL = 1
+        PROGRESS = 16
+
+    class UpdateEntity:
+        def async_write_ha_state(self) -> None:
+            pass
+
+    upd.UpdateEntity = UpdateEntity
+    upd.UpdateEntityFeature = UpdateEntityFeature
+    sys.modules["homeassistant.components.update"] = upd
+
 
 _install_ha_stubs()
 
@@ -198,6 +220,11 @@ class _FakeRepo:
         if self._next_avail:
             self.display_available_version = self._next_avail
             self.data.last_version = self._next_avail
+
+    async def async_install(self, version: str | None = None) -> None:
+        if version:
+            self.display_installed_version = version
+            self.data.installed_version = version
 
 
 def test_version_helpers() -> None:
@@ -248,6 +275,11 @@ def test_force_refresh_discovers_hacs_and_marketplace_and_updates_repos() -> Non
         assert snap.repositories[0].full_name == "SocrateMobile/DomoLink-Box"
         assert snap.repositories[0].update_available is True
         assert snap.repositories[0].available_version == "4.8.2"
+
+        # Verify direct install via HACS/Marketplace repo object
+        await coord.async_install_repository(repository="SocrateMobile/DomoLink-Box", version="4.8.2")
+        assert r1.display_installed_version == "4.8.2"
+        assert coord.data.updates_available_count == 0
 
     asyncio.run(_run())
 

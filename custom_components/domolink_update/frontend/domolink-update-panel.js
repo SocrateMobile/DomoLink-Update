@@ -130,14 +130,15 @@ class DomoLinkUpdatePanel extends HTMLElement {
     }
   }
 
-  async installUpdate(entityId, name) {
-    if (!this._hass || !entityId) return;
+  async installUpdate(repo, entityId, version, name) {
+    if (!this._hass || (!repo && !entityId)) return;
     this.showToast(`⬇️ Lancement de la mise à jour pour ${name}…`);
     try {
-      const res = await this._hass.callWS({
-        type: "domolink_update/install_update",
-        entity_id: entityId,
-      });
+      const msg = { type: "domolink_update/install_update" };
+      if (repo) msg.repository = repo;
+      if (entityId) msg.entity_id = entityId;
+      if (version) msg.version = version;
+      const res = await this._hass.callWS(msg);
       if (res && res.dashboard) this._data = res.dashboard;
       this.showToast(`✅ Mise à jour lancée pour ${name} !`);
     } catch (err) {
@@ -369,8 +370,8 @@ class DomoLinkUpdatePanel extends HTMLElement {
                   <button class="btn btn-sm btn-force-one" data-repo="${esc(r.full_name || r.repo_id)}" ${this._forcing ? "disabled" : ""}>
                     ${this._forcingRepo === (r.full_name || r.repo_id) ? "⏳…" : "🔄 Forcer"}
                   </button>
-                  ${r.update_available && r.update_entity_id ? `
-                    <button class="btn btn-sm btn-fire btn-install" data-eid="${esc(r.update_entity_id)}" data-name="${esc(r.name)}">
+                  ${r.update_available ? `
+                    <button class="btn btn-sm btn-fire btn-install" data-repo="${esc(r.full_name || r.repo_id)}" data-eid="${esc(r.update_entity_id || "")}" data-ver="${esc(r.available_version || "")}" data-name="${esc(r.name)}">
                       ⬆️ Installer
                     </button>
                   ` : ""}
@@ -417,7 +418,9 @@ class DomoLinkUpdatePanel extends HTMLElement {
       btn.addEventListener("click", () => this.forceRefreshAll(btn.dataset.repo));
     });
     root.querySelectorAll(".btn-install").forEach((btn) => {
-      btn.addEventListener("click", () => this.installUpdate(btn.dataset.eid, btn.dataset.name));
+      btn.addEventListener("click", () =>
+        this.installUpdate(btn.dataset.repo, btn.dataset.eid, btn.dataset.ver, btn.dataset.name)
+      );
     });
   }
 }

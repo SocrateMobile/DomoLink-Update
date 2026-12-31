@@ -48,6 +48,15 @@ class DomoLinkUpdatePanel extends HTMLElement {
     this._forcing = false;
     this._forcingRepo = null;
     this._installingAll = false;
+    this._progress = {
+      scanning: false,
+      current: 0,
+      total: 0,
+      pct: 0,
+      current_repo: "",
+      updates_found: 0,
+    };
+    this._progressTimer = null;
     this._filter = "all"; // all | updates | integration | plugin | uptodate
     this._search = "";
     this._toast = "";
@@ -93,12 +102,89 @@ class DomoLinkUpdatePanel extends HTMLElement {
     }, 4000);
   }
 
+  disconnectedCallback() {
+    this._stopProgressPolling();
+    if (this._toastTimer) {
+      clearTimeout(this._toastTimer);
+      this._toastTimer = null;
+    }
+  }
+
+  _startProgressPolling() {
+    this._stopProgressPolling();
+    this._progressTimer = setInterval(async () => {
+      if (!this._hass) return;
+      try {
+        const prog = await this._hass.callWS({ type: "domolink_update/progress" });
+        if (!prog) return;
+        this._progress = prog;
+        this._updateProgressBarDOM();
+        if (!prog.scanning && !this._forcing) {
+          this._stopProgressPolling();
+          await this.fetchDashboard();
+        }
+      } catch (_e) {
+        // Ignore transient WS errors while polling
+      }
+    }, 300);
+  }
+
+  _stopProgressPolling() {
+    if (this._progressTimer) {
+      clearInterval(this._progressTimer);
+      this._progressTimer = null;
+    }
+  }
+
+  _updateProgressBarDOM() {
+    const root = this.shadowRoot;
+    if (!root) return;
+    const card = root.getElementById("scan-progress-card");
+    const active = this._forcing || this._progress.scanning;
+    if (!card) {
+      if (active) this.render();
+      return;
+    }
+    const p = this._progress;
+    const total = p.total || 0;
+    const cur = p.current || 0;
+    const pct = total > 0 ? Math.min(100, Math.max(0, Math.round((cur / total) * 100))) : 0;
+    const fill = root.getElementById("scan-progress-fill");
+    const pctEl = root.getElementById("scan-progress-pct");
+    const countEl = root.getElementById("scan-progress-count");
+    const repoEl = root.getElementById("scan-progress-repo");
+    const foundEl = root.getElementById("scan-progress-found");
+    if (fill) {
+      fill.style.width = total > 0 ? `${pct}%` : "35%";
+      fill.classList.toggle("indeterminate", total === 0);
+    }
+    if (pctEl) pctEl.textContent = total > 0 ? `${pct}%` : "…";
+    if (countEl) countEl.textContent = total > 0 ? `${cur} / ${total} dépôts` : "Découverte des dépôts…";
+    if (repoEl) repoEl.textContent = p.current_repo ? `Analyse : ${p.current_repo}` : "Initialisation de l'analyse forcée…";
+    if (foundEl) {
+      const f = p.updates_found || 0;
+      foundEl.style.display = f > 0 ? "inline-flex" : "none";
+      foundEl.textContent = `🔥 ${f} MAJ`;
+    }
+  }
+
   async fetchDashboard() {
     if (!this._hass) return;
     this._loading = true;
     this.render();
     try {
       this._data = await this._hass.callWS({ type: "domolink_update/dashboard" });
+      if (this._data?.scanning) {
+        this._progress = {
+          scanning: true,
+          current: this._data.scan_progress_current || 0,
+          total: this._data.scan_progress_total || 0,
+          pct: this._data.scan_progress_pct || 0,
+          current_repo: this._data.scan_progress_repo || "",
+          updates_found: this._data.updates_available_count || 0,
+        };
+        this._startProgressPolling();
+      }
     } catch (err) {
       this.showToast(`Erreur chargement : ${err?.message || err}`);
     } finally {
@@ -111,7 +197,16 @@ class DomoLinkUpdatePanel extends HTMLElement {
     if (!this._hass || this._forcing) return;
     this._forcing = true;
     this._forcingRepo = repoFullName;
+    this._progress = {
+      scanning: true,
+      current: 0,
+      total: repoFullName ? 1 : (this._data?.total_repositories || 0),
+      pct: 0,
+      current_repo: repoFullName || "Initialisation…",
+      updates_found: 0,
+    };
     this.render();
+    this._startProgressPolling();
     try {
       const msg = { type: "domolink_update/force_refresh" };
       if (repoFullName) msg.repository = repoFullName;
@@ -125,8 +220,10 @@ class DomoLinkUpdatePanel extends HTMLElement {
     } catch (err) {
       this.showToast(`❌ Échec actualisation : ${err?.message || err}`);
     } finally {
+      this._stopProgressPolling();
       this._forcing = false;
       this._forcingRepo = null;
+      this._progress = { scanning: false, current: 0, total: 0, pct: 0, current_repo: "", updates_found: 0 };
       this.render();
     }
   }
@@ -317,6 +414,62 @@ class DomoLinkUpdatePanel extends HTMLElement {
           box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
         }
         .empty { text-align: center; padding: 36px 16px; color: #94a3b8; font-size: 0.92rem; }
+
+        .progress-card {
+          background: rgba(15, 23, 42, 0.82);
+          border: 1px solid rgba(56, 189, 248, 0.45);
+          border-radius: 14px;
+          padding: 14px 18px;
+          margin-bottom: 18px;
+          box-shadow: 0 0 22px rgba(56, 189, 248, 0.14);
+          backdrop-filter: blur(10px);
+        }
+        :host([data-theme="light"]) .progress-card {
+          background: #ffffff;
+          border-color: rgba(37, 99, 235, 0.35);
+          box-shadow: 0 4px 16px rgba(37, 99, 235, 0.10);
+        }
+        .progress-head {
+          display: flex; align-items: center; justify-content: space-between;
+          gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+        }
+        .progress-title { font-size: 0.9rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+        .progress-stats { display: flex; align-items: center; gap: 10px; font-size: 0.82rem; font-weight: 700; }
+        .progress-pct { color: #38bdf8; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.92rem; }
+        :host([data-theme="light"]) .progress-pct { color: #2563eb; }
+        .progress-count { color: #94a3b8; font-weight: 600; }
+        :host([data-theme="light"]) .progress-count { color: #475569; }
+        .progress-track {
+          position: relative; height: 10px; border-radius: 999px;
+          background: rgba(148, 163, 184, 0.20); overflow: hidden;
+        }
+        :host([data-theme="light"]) .progress-track { background: rgba(15, 23, 42, 0.10); }
+        @keyframes progressShimmer {
+          0% { background-position: 200% 0; }
+          100% { background-position: -200% 0; }
+        }
+        @keyframes progressIndeterminate {
+          0% { transform: translateX(-100%); }
+          100% { transform: translateX(300%); }
+        }
+        .progress-fill {
+          height: 100%; border-radius: 999px;
+          background: linear-gradient(90deg, #2563eb 0%, #38bdf8 50%, #2563eb 100%);
+          background-size: 200% 100%;
+          animation: progressShimmer 1.6s linear infinite;
+          transition: width 0.25s ease;
+          box-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
+        }
+        .progress-fill.indeterminate {
+          width: 35% !important;
+          animation: progressIndeterminate 1.4s ease-in-out infinite;
+        }
+        .progress-repo {
+          margin-top: 8px; font-size: 0.78rem; color: #94a3b8;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+          font-family: ui-monospace, SFMono-Regular, monospace;
+        }
+        :host([data-theme="light"]) .progress-repo { color: #475569; }
       </style>
 
       <div class="wrap">
@@ -338,6 +491,38 @@ class DomoLinkUpdatePanel extends HTMLElement {
             <button class="btn" id="btn-theme" title="Changer le thème (Auto / Clair / Sombre)">${this._themeLabel()}</button>
           </div>
         </div>
+
+        ${(this._forcing || this._progress.scanning || d.scanning) ? (() => {
+          const p = this._progress.scanning ? this._progress : {
+            current: d.scan_progress_current || 0,
+            total: d.scan_progress_total || 0,
+            pct: d.scan_progress_pct || 0,
+            current_repo: d.scan_progress_repo || "",
+            updates_found: this._progress.updates_found || 0,
+          };
+          const pTotal = p.total || 0;
+          const pCur = p.current || 0;
+          const pPct = pTotal > 0 ? Math.min(100, Math.max(0, Math.round((pCur / pTotal) * 100))) : 0;
+          const pFound = p.updates_found || 0;
+          return `
+            <div class="progress-card" id="scan-progress-card">
+              <div class="progress-head">
+                <div class="progress-title">
+                  <span>🔍 ${this._forcingRepo ? `Vérification de ${esc(this._forcingRepo)}…` : "Recherche des mises à jour en cours…"}</span>
+                  <span class="badge-maj" id="scan-progress-found" style="display:${pFound > 0 ? "inline-flex" : "none"}">🔥 ${pFound} MAJ</span>
+                </div>
+                <div class="progress-stats">
+                  <span class="progress-count" id="scan-progress-count">${pTotal > 0 ? `${pCur} / ${pTotal} dépôts` : "Découverte des dépôts…"}</span>
+                  <span class="progress-pct" id="scan-progress-pct">${pTotal > 0 ? `${pPct}%` : "…"}</span>
+                </div>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill ${pTotal === 0 ? "indeterminate" : ""}" id="scan-progress-fill" style="width:${pTotal > 0 ? `${pPct}%` : "35%"}"></div>
+              </div>
+              <div class="progress-repo" id="scan-progress-repo">${p.current_repo ? `Analyse : ${esc(p.current_repo)}` : "Initialisation de l'analyse forcée…"}</div>
+            </div>
+          `;
+        })() : ""}
 
         <div class="kpis">
           <div class="kpi">

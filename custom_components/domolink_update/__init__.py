@@ -99,6 +99,22 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
     if domain_data.get("ws_registered"):
         return
 
+    @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/progress"})
+    @websocket_api.async_response
+    async def ws_progress(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        coord = _get_primary_coordinator(hass)
+        if coord is None:
+            connection.send_result(
+                msg["id"],
+                {"scanning": False, "current": 0, "total": 0, "pct": 0, "current_repo": "", "updates_found": 0},
+            )
+            return
+        connection.send_result(msg["id"], coord.get_progress())
+
     @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/dashboard"})
     @websocket_api.async_response
     async def ws_dashboard(
@@ -187,6 +203,7 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
         except Exception as err:
             connection.send_error(msg["id"], "install_all_failed", str(err))
 
+    websocket_api.async_register_command(hass, ws_progress)
     websocket_api.async_register_command(hass, ws_dashboard)
     websocket_api.async_register_command(hass, ws_force_refresh)
     websocket_api.async_register_command(hass, ws_install_update)

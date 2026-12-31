@@ -298,6 +298,12 @@ def test_force_refresh_discovers_hacs_and_marketplace_and_updates_repos() -> Non
         assert snap.last_scan_refreshed == 3
         assert snap.last_scan_errors == 0
         assert snap.updates_available_count == 1
+        prog = coord.get_progress()
+        assert prog["scanning"] is False
+        assert prog["current"] == 3
+        assert prog["total"] == 3
+        assert prog["pct"] == 100
+        assert prog["updates_found"] == 1
         assert r1.force_calls == [{"ignore_issues": True, "force": True}]
         assert r2.force_calls == [{"ignore_issues": True, "force": True}]
         assert r3_custom_only.force_calls == [{"ignore_issues": True, "force": True}]

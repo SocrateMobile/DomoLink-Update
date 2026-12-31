@@ -98,6 +98,8 @@ class UpdatePulseSnapshot:
     scanning: bool = False
     scan_progress_current: int = 0
     scan_progress_total: int = 0
+    scan_progress_pct: int = 0
+    scan_progress_repo: str = ""
     github_rate_remaining: int | None = None
     github_rate_limit: int | None = None
     github_rate_reset_iso: str | None = None
@@ -116,6 +118,8 @@ class UpdatePulseSnapshot:
             "scanning": self.scanning,
             "scan_progress_current": self.scan_progress_current,
             "scan_progress_total": self.scan_progress_total,
+            "scan_progress_pct": self.scan_progress_pct,
+            "scan_progress_repo": self.scan_progress_repo,
             "github_rate_remaining": self.github_rate_remaining,
             "github_rate_limit": self.github_rate_limit,
             "github_rate_reset_iso": self.github_rate_reset_iso,
@@ -142,6 +146,8 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
         self._scanning = False
         self._progress_cur = 0
         self._progress_total = 0
+        self._progress_repo: str = ""
+        self._progress_updates_found: int = 0
         self._last_scan_iso: str | None = None
         self._last_scan_duration_s: float = 0.0
         self._last_scan_forced: bool = False
@@ -151,6 +157,22 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
         self._github_rate_limit: int | None = None
         self._github_rate_reset_iso: str | None = None
         self._repo_meta_cache: dict[str, dict[str, Any]] = {}
+
+    def get_progress(self) -> dict[str, Any]:
+        """Return lightweight real-time progress for the UI progress bar."""
+        pct = (
+            int(round((self._progress_cur / self._progress_total) * 100))
+            if self._progress_total > 0
+            else 0
+        )
+        return {
+            "scanning": self._scanning,
+            "current": self._progress_cur,
+            "total": self._progress_total,
+            "pct": min(100, max(0, pct)),
+            "current_repo": self._progress_repo,
+            "updates_found": self._progress_updates_found,
+        }
 
     def _cfg(self, key: str, default: Any = None) -> Any:
         if key in self.entry.options:
@@ -583,6 +605,12 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
             scanning=self._scanning,
             scan_progress_current=self._progress_cur,
             scan_progress_total=self._progress_total,
+            scan_progress_pct=(
+                min(100, max(0, int(round((self._progress_cur / self._progress_total) * 100))))
+                if self._progress_total > 0
+                else 0
+            ),
+            scan_progress_repo=self._progress_repo,
             github_rate_remaining=self._github_rate_remaining,
             github_rate_limit=self._github_rate_limit,
             github_rate_reset_iso=self._github_rate_reset_iso,
@@ -681,6 +709,8 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
             self._scanning = True
             self._progress_cur = 0
             self._progress_total = total_work
+            self._progress_repo = ""
+            self._progress_updates_found = 0
             self.async_set_updated_data(self._build_snapshot(stores, update_map))
 
             sem = asyncio.Semaphore(concurrency)
@@ -693,6 +723,7 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                 nonlocal refreshed, errors
                 _store_name, _store_obj, repo, dedup_key, full_name, eid = item
                 async with sem:
+                    self._progress_repo = full_name or dedup_key
                     now_iso = datetime.now(tz=timezone.utc).isoformat()
                     meta = self._repo_meta_cache.setdefault(dedup_key, {})
                     try:
@@ -739,6 +770,21 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                         meta["last_refreshed"] = now_iso
                         meta["refresh_status"] = "ok"
                         meta["refresh_error"] = None
+                        rdata = getattr(repo, "data", None)
+                        is_inst = bool(getattr(rdata, "installed", True)) if rdata is not None else True
+                        inst_v = str(
+                            getattr(repo, "display_installed_version", None)
+                            or (getattr(rdata, "installed_version", None) if rdata is not None else None)
+                            or ""
+                        )
+                        avail_v = str(
+                            meta.get("github_latest_version")
+                            or getattr(repo, "display_available_version", None)
+                            or (getattr(rdata, "last_version", None) if rdata is not None else None)
+                            or ""
+                        )
+                        if is_inst and (bool(getattr(repo, "pending_update", False)) or _versions_differ(inst_v, avail_v)):
+                            self._progress_updates_found += 1
                         refreshed += 1
                     except Exception as err:
                         _LOGGER.warning(
@@ -757,6 +803,7 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                 nonlocal refreshed, errors
                 eid, full_name = item
                 async with sem:
+                    self._progress_repo = full_name or eid
                     now_iso = datetime.now(tz=timezone.utc).isoformat()
                     meta = self._repo_meta_cache.setdefault(f"entity:{eid}", {})
                     try:
@@ -778,6 +825,21 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                         meta["last_refreshed"] = now_iso
                         meta["refresh_status"] = "ok"
                         meta["refresh_error"] = None
+                        rdata = getattr(repo, "data", None)
+                        is_inst = bool(getattr(rdata, "installed", True)) if rdata is not None else True
+                        inst_v = str(
+                            getattr(repo, "display_installed_version", None)
+                            or (getattr(rdata, "installed_version", None) if rdata is not None else None)
+                            or ""
+                        )
+                        avail_v = str(
+                            meta.get("github_latest_version")
+                            or getattr(repo, "display_available_version", None)
+                            or (getattr(rdata, "last_version", None) if rdata is not None else None)
+                            or ""
+                        )
+                        if is_inst and (bool(getattr(repo, "pending_update", False)) or _versions_differ(inst_v, avail_v)):
+                            self._progress_updates_found += 1
                         refreshed += 1
                     except Exception as err:
                         meta["last_refreshed"] = now_iso
@@ -806,6 +868,7 @@ class DomoLinkUpdateCoordinator(DataUpdateCoordinator[UpdatePulseSnapshot]):
                             pass
             finally:
                 self._scanning = False
+                self._progress_repo = ""
                 self._last_scan_iso = datetime.now(tz=timezone.utc).isoformat()
                 self._last_scan_duration_s = round(time.monotonic() - t0, 2)
                 self._last_scan_forced = True
